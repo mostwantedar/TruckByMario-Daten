@@ -1,0 +1,40 @@
+name: LKW-Daten (truck data for all of Germany)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 2 * * 1"
+
+permissions:
+  contents: write
+
+jobs:
+  lkw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: OpenStreetMap Germany (Geofabrik)
+        run: |
+          curl -sSL -o de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
+          osmium tags-filter -o lkw.osm.pbf de.osm.pbf \
+            nwr/maxheight w/maxweight w/maxweightrating w/maxaxleload w/maxwidth w/maxlength \
+            w/hgv=no n/barrier=height_restrictor w/tunnel=yes \
+            nwr/amenity=fuel,parking nwr/highway=rest_area,services
+          rm de.osm.pbf
+          osmium export -f geojsonseq -o lkw.geojsonseq lkw.osm.pbf -a type,id \
+            --geometry-types=point,linestring,polygon
+          ls -la lkw.geojsonseq
+      - name: Build
+        run: python3 ci/build_lkw.py lkw.geojsonseq lkw.db.gz
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete lkw-daten -y --cleanup-tag || true
+          gh release create lkw-daten lkw.db.gz lkw-version.txt --title "LKW-Daten Deutschland" \
+            --notes "OpenStreetMap contributors (ODbL), via Geofabrik. Built $(date +%F)."
