@@ -1,0 +1,87 @@
+name: Offline maps (truck roads, 16 federal states)
+
+# Road packs for offline routing in the app: one file per federal state, truck roads only
+# (no tracks, forest and field roads, paths, footways, cycleways; no buildings). Built once a month.
+# Data: OpenStreetMap contributors, ODbL. Engine: Valhalla 3.9.2 (MIT).
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/offline-karten.yml', 'ci/split_states.py']
+  schedule:
+    - cron: "41 3 5 * *"
+
+permissions:
+  contents: write
+
+jobs:
+  maps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool python3-shapely xz-utils > /dev/null
+      - name: OpenStreetMap Germany and state borders (Geofabrik, once a month)
+        run: |
+          mkdir -p w poly
+          UA="TruckByMario-Daten (GitHub Actions, monthly)"
+          curl -sSL -A "$UA" -o w/de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
+          for s in baden-wuerttemberg bayern berlin brandenburg bremen hamburg hessen mecklenburg-vorpommern \
+                   niedersachsen nordrhein-westfalen rheinland-pfalz saarland sachsen sachsen-anhalt schleswig-holstein thueringen; do
+            curl -sSL -A "$UA" -o poly/$s.poly https://download.geofabrik.de/europe/germany/$s.poly
+          done
+          ls -l w/de.osm.pbf; ls poly | wc -l
+      - name: Keep only roads a truck can use
+        run: |
+          osmium tags-filter w/de.osm.pbf \
+            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link,unclassified,residential,living_street,service,road,busway \
+            w/route=ferry r/type=restriction r/route=ferry \
+            -o w/roads.osm.pbf --overwrite
+          ls -l w/roads.osm.pbf
+      - name: Build the road tiles (Valhalla 3.9.2, same engine as the app)
+        run: |
+          IMG=ghcr.io/valhalla/valhalla:3.9.2
+          V="docker run --rm -v $PWD/w:/data -w /data $IMG"
+          $V bash -c "valhalla_build_config --mjolnir-tile-dir /data/t --mjolnir-admin /data/admins.sqlite \
+            --mjolnir-timezone /data/tz.sqlite > /data/valhalla.json"
+          sudo python3 -c "import json;p='w/valhalla.json';c=json.load(open(p));m=c['mjolnir'];[m.__setitem__(k,False) for k in ('include_pedestrian','include_bicycle') if k in m];json.dump(c,open(p,'w'),indent=1)"
+          $V valhalla_build_admins -c /data/valhalla.json /data/de.osm.pbf 2>&1 | tail -2
+          sudo rm -f w/de.osm.pbf
+          $V valhalla_build_tiles -c /data/valhalla.json /data/roads.osm.pbf 2>&1 | tail -3
+          sudo du -sh w/t
+      - name: One pack per federal state, compressed
+        run: |
+          sudo chmod -R a+rX w/t
+          python3 ci/split_states.py w/t poly packs
+          cd packs
+          for f in *.tar; do xz -9e -T0 "$f"; done
+          ls -l
+          python3 - <<'PY'
+          import json, os, hashlib, datetime
+          out = {"date": datetime.date.today().isoformat(), "engine": "valhalla 3.9.2",
+                 "data": "OpenStreetMap contributors, ODbL 1.0", "states": []}
+          for f in sorted(os.listdir(".")):
+              if f.endswith(".tar.xz"):
+                  h = hashlib.sha256(open(f, "rb").read()).hexdigest()
+                  out["states"].append({"id": f[:-7], "file": f, "bytes": os.path.getsize(f), "sha256": h})
+          json.dump(out, open("karten.json", "w"), indent=1)
+          print(json.dumps(out, indent=1))
+          PY
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: offline-karten
+          name: Offline maps – truck roads per federal state
+          make_latest: false
+          body: |
+            Road packs for offline truck routing, one per German federal state, updated monthly.
+            Truck roads only: no tracks, forest and field roads, paths, footways or cycleways; no buildings.
+            Format: tar compressed with xz (opens with 7-Zip). Engine: Valhalla 3.9.2.
+            Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0): https://www.openstreetmap.org/copyright
+          files: |
+            packs/*.tar.xz
+            packs/karten.json
