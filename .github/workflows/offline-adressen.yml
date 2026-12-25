@@ -67,11 +67,24 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: State borders (Geofabrik, small files)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-shapely > /dev/null
+          mkdir -p poly
+          for s in baden-wuerttemberg bayern berlin brandenburg bremen hamburg hessen mecklenburg-vorpommern \
+                   niedersachsen nordrhein-westfalen rheinland-pfalz saarland sachsen sachsen-anhalt schleswig-holstein thueringen; do
+            curl -sSfL -A "TruckByMario-Daten (GitHub Actions, monthly)" -o poly/$s.poly https://download.geofabrik.de/europe/germany/$s.poly
+          done
+          PYTHONPATH=ci /usr/bin/python3 ci/grenzen.py poly grenzen.json
+          gh release upload offline-adressen grenzen.json -R "$GITHUB_REPOSITORY" --clobber
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download offline-adressen -R "$GITHUB_REPOSITORY" -p '*.json' -D j
-          rm -f j/adressen.json
+          rm -f j/adressen.json j/grenzen.json
           jq -s '{date: (map(.date) | max), data: "OpenStreetMap contributors, ODbL 1.0", states: sort_by(.id)}' j/*.json > adressen.json
           cat adressen.json
           gh release upload offline-adressen adressen.json -R "$GITHUB_REPOSITORY" --clobber
