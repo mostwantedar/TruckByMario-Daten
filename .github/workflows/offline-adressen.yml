@@ -1,0 +1,77 @@
+name: Offline addresses (16 federal states)
+
+# One address file per federal state (places, streets, house numbers) for offline search in the app.
+# Data: OpenStreetMap contributors, ODbL. Source: Geofabrik extracts, downloaded once a month.
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States (space separated); empty = all 16"
+        required: false
+        default: ""
+  schedule:
+    - cron: "41 3 6 * *"
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      states: ${{ steps.s.outputs.states }}
+    steps:
+      - id: s
+        env:
+          WANT: ${{ inputs.states }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ALL="baden-wuerttemberg bayern berlin brandenburg bremen hamburg hessen mecklenburg-vorpommern niedersachsen nordrhein-westfalen rheinland-pfalz saarland sachsen sachsen-anhalt schleswig-holstein thueringen"
+          echo "states=$(printf '%s\n' ${WANT:-$ALL} | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          gh release view offline-adressen -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create offline-adressen -R "$GITHUB_REPOSITORY" --latest=false \
+            --title "Offline addresses – one file per federal state" \
+            --notes "Places, streets and house numbers for offline search, one SQLite file per German federal state (xz compressed), updated monthly. Map data © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0): https://www.openstreetmap.org/copyright"
+
+  state:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        state: ${{ fromJSON(needs.plan.outputs.states) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool xz-utils > /dev/null
+          pip install -q osmium
+      - name: Build
+        env:
+          STATE: ${{ matrix.state }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sSfL -A "TruckByMario-Daten (GitHub Actions, monthly)" -o s.osm.pbf "https://download.geofabrik.de/europe/germany/$STATE-latest.osm.pbf"
+          osmium tags-filter s.osm.pbf nw/addr:housenumber w/highway n/place -o f.osm.pbf
+          rm s.osm.pbf
+          python3 ci/build_adressen.py f.osm.pbf "$STATE.db"
+          xz -9 -T0 "$STATE.db"
+          printf '{"id":"%s","file":"%s.db.xz","bytes":%s,"sha256":"%s","date":"%s"}\n' "$STATE" "$STATE" \
+            "$(stat -c %s "$STATE.db.xz")" "$(sha256sum "$STATE.db.xz" | cut -d' ' -f1)" "$(date -u +%F)" > "$STATE.json"
+          cat "$STATE.json"
+          gh release upload offline-adressen "$STATE.db.xz" "$STATE.json" --clobber
+
+  index:
+    needs: state
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download offline-adressen -R "$GITHUB_REPOSITORY" -p '*.json' -D j
+          rm -f j/adressen.json
+          jq -s '{date: (map(.date) | max), data: "OpenStreetMap contributors, ODbL 1.0", states: sort_by(.id)}' j/*.json > adressen.json
+          cat adressen.json
+          gh release upload offline-adressen adressen.json -R "$GITHUB_REPOSITORY" --clobber
