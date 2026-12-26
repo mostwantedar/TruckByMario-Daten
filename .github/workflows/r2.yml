@@ -1,0 +1,44 @@
+name: Copy the data files to Cloudflare R2
+
+# Started by hand, and after every monthly or weekly build. Does nothing until these are set in the repository settings
+# (Secrets and variables, Actions): secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, variables R2_ENDPOINT
+# (the bucket's S3 address, https://<account>.eu.r2.cloudflarestorage.com for a bucket in the EU) and R2_BUCKET.
+# The files keep the same paths as on GitHub, so the app only needs another address in server.txt.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Offline map drawing (16 federal states)", "Offline maps (truck roads, 16 federal states)", "Offline addresses (16 federal states)", "LKW-Daten (truck data for all of Germany)", "Firmendaten (offline company database)"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r2
+
+jobs:
+  copy:
+    if: vars.R2_ENDPOINT != '' && vars.R2_BUCKET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2: s3://${{ vars.R2_BUCKET }}
+      END: ${{ vars.R2_ENDPOINT }}
+    steps:
+      - name: Copy one release after the other, the lists last
+        run: |
+          set -euo pipefail
+          for tag in offline-karten offline-adressen offline-kacheln lkw-daten firmen-db; do
+            rm -rf f && mkdir f
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -D f || { echo "$tag: not published"; continue; }
+            aws s3 cp f "$R2/$tag/" --recursive --endpoint-url "$END" --exclude '*.json' --exclude '*.txt' --only-show-errors
+            aws s3 cp f "$R2/$tag/" --recursive --endpoint-url "$END" --exclude '*' --include '*.json' --include '*.txt' \
+              --cache-control "max-age=300" --only-show-errors
+            echo "$tag: $(ls f | wc -l) files"
+          done
