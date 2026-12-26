@@ -1,7 +1,8 @@
 name: Copy the data files to Cloudflare R2
 
 # Started by hand, and after every monthly or weekly build. Does nothing until these are set in the repository settings
-# (Secrets and variables, Actions): secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, variables R2_ACCOUNT_ID and R2_BUCKET.
+# (Secrets and variables, Actions): secrets R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, variables R2_ENDPOINT
+# (the bucket's S3 address, https://<account>.eu.r2.cloudflarestorage.com for a bucket in the EU) and R2_BUCKET.
 # The files keep the same paths as on GitHub, so the app only needs another address in server.txt.
 on:
   workflow_dispatch:
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   copy:
-    if: vars.R2_ACCOUNT_ID != '' && vars.R2_BUCKET != ''
+    if: vars.R2_ENDPOINT != '' && vars.R2_BUCKET != ''
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -28,7 +29,7 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       R2: s3://${{ vars.R2_BUCKET }}
-      END: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      END: ${{ vars.R2_ENDPOINT }}
     steps:
       - name: Copy one release after the other, the lists last
         run: |
