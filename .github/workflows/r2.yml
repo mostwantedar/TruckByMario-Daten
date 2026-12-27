@@ -37,6 +37,9 @@ jobs:
           [ ${#AWS_ACCESS_KEY_ID} = 32 ] || { echo "::error::R2_ACCESS_KEY_ID has ${#AWS_ACCESS_KEY_ID} characters instead of 32: use the Access Key ID, not the token value"; exit 1; }
           [ ${#AWS_SECRET_ACCESS_KEY} = 64 ] || { echo "::error::R2_SECRET_ACCESS_KEY has ${#AWS_SECRET_ACCESS_KEY} characters instead of 64: use the Secret Access Key"; exit 1; }
           aws s3 ls "$R2/" --endpoint-url "$END"
+          echo test > probe
+          aws s3 cp probe "$R2/probe" --endpoint-url "$END" --only-show-errors || { echo "::error::The key may only read: it needs the permission Object Read & Write"; exit 1; }
+          aws s3 rm "$R2/probe" --endpoint-url "$END" --only-show-errors
       - name: Copy one release after the other, the lists last
         run: |
           set -euo pipefail
