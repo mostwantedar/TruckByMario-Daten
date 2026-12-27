@@ -29,16 +29,33 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       R2: s3://${{ vars.R2_BUCKET }}
+      BUCKET: ${{ vars.R2_BUCKET }}
       END: ${{ vars.R2_ENDPOINT }}
     steps:
+      - name: Check the key before 5 GB are downloaded
+        run: |
+          [ ${#AWS_ACCESS_KEY_ID} = 32 ] || { echo "::error::R2_ACCESS_KEY_ID has ${#AWS_ACCESS_KEY_ID} characters instead of 32: use the Access Key ID, not the token value"; exit 1; }
+          [ ${#AWS_SECRET_ACCESS_KEY} = 64 ] || { echo "::error::R2_SECRET_ACCESS_KEY has ${#AWS_SECRET_ACCESS_KEY} characters instead of 64: use the Secret Access Key"; exit 1; }
+          aws s3 ls "$R2/" --endpoint-url "$END"
+          echo test > probe
+          aws s3 cp probe "$R2/probe" --endpoint-url "$END" --only-show-errors || { echo "::error::The key may only read: it needs the permission Object Read & Write"; exit 1; }
+          aws s3 rm "$R2/probe" --endpoint-url "$END" --only-show-errors
       - name: Copy one release after the other, the lists last
         run: |
           set -euo pipefail
           for tag in offline-karten offline-adressen offline-kacheln lkw-daten firmen-db; do
             rm -rf f && mkdir f
             gh release download "$tag" -R "$GITHUB_REPOSITORY" -D f || { echo "$tag: not published"; continue; }
-            aws s3 cp f "$R2/$tag/" --recursive --endpoint-url "$END" --exclude '*.json' --exclude '*.txt' --only-show-errors
+            # no-cache: Cloudflare asks the bucket each time, so a new list never meets an old file
+            aws s3 cp f "$R2/$tag/" --recursive --endpoint-url "$END" --exclude '*.json' --exclude '*.txt' \
+              --cache-control no-cache --only-show-errors
             aws s3 cp f "$R2/$tag/" --recursive --endpoint-url "$END" --exclude '*' --include '*.json' --include '*.txt' \
-              --cache-control "max-age=300" --only-show-errors
-            echo "$tag: $(ls f | wc -l) files"
+              --cache-control no-cache --only-show-errors
+            # every file must lie in the bucket with the same size
+            (cd f && stat -c '%n %s' *) | sort > here.txt
+            aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$tag/" --endpoint-url "$END" --output json \
+              | jq -r --arg p "$tag/" '.Contents[] | "\(.Key | ltrimstr($p)) \(.Size)"' | sort > there.txt
+            missing=$(comm -23 here.txt there.txt)
+            [ -z "$missing" ] || { echo "::error::$tag is not complete in R2: $missing"; exit 1; }
+            echo "$tag: $(wc -l < here.txt) files, $(awk '{s+=$2} END {print s}' here.txt) bytes, all in R2"
           done
