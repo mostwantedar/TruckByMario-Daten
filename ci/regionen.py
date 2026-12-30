@@ -59,7 +59,7 @@ def countries(ids):
 
 
 def fetch(url):
-    for wait in (30, 60, 120, 240, None):
+    for wait in (30, 30, 60, None):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60) as r:
                 return r.read().decode()

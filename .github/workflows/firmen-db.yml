@@ -24,7 +24,7 @@ jobs:
           pip install --quiet overturemaps pyarrow
       - name: OpenStreetMap Germany (Geofabrik)
         run: |
-          curl -sSfL --retry 8 --retry-delay 60 --retry-all-errors -o de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
+          curl -sSfL --retry 4 --retry-delay 30 --retry-all-errors -o de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
           ls -la de.osm.pbf
           osmium tags-filter -o firmen.osm.pbf de.osm.pbf \
             nwr/office nwr/shop nwr/industrial nwr/craft nwr/man_made=works \

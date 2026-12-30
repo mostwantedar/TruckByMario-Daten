@@ -1,0 +1,23 @@
+name: Try a failed build again
+
+# Some of GitHub's machines cannot reach the server of the map data. A new start gets another machine: the failed jobs of
+# a build are started again, up to three times. What is published stays as it was until a build succeeds.
+on:
+  workflow_run:
+    workflows: ["Offline map drawing", "Offline maps (truck roads)", "Offline addresses", "LKW-Daten (truck data for all of Germany)", "Firmendaten (offline company database)"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 600
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.event.workflow_run.id }}/rerun-failed-jobs"
