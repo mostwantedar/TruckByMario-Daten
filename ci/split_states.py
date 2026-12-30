@@ -1,4 +1,4 @@
-"""Split the Germany Valhalla tile folder into one pack per federal state.
+"""Split the Valhalla tile folder into one pack per region.
 
 A tile goes into a state's pack when its cell touches the state's area (Geofabrik .poly), so the packs of
 neighbouring states overlap at the border and a route across the border works when both are on the phone.

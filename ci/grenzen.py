@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simplified borders of the 16 federal states for the app (which states a route passes).
+"""Simplified borders of the regions for the app (which regions a route passes).
 
 usage: grenzen.py <folder with *.poly> <out.json>    {"state": [[[lon,lat],...], ...]}
 """

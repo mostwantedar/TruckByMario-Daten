@@ -7,8 +7,9 @@ name: Copy the data files to Cloudflare R2
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ["Offline map drawing (16 federal states)", "Offline maps (truck roads, 16 federal states)", "Offline addresses (16 federal states)", "LKW-Daten (truck data for all of Germany)", "Firmendaten (offline company database)"]
+    workflows: ["Offline map drawing", "Offline maps (truck roads)", "Offline addresses", "LKW-Daten (truck data for all of Germany)", "Firmendaten (offline company database)"]
     types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
   copy:
     if: vars.R2_ENDPOINT != '' && vars.R2_BUCKET != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       GH_TOKEN: ${{ github.token }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -32,7 +33,7 @@ jobs:
       BUCKET: ${{ vars.R2_BUCKET }}
       END: ${{ vars.R2_ENDPOINT }}
     steps:
-      - name: Check the key before 5 GB are downloaded
+      - name: Check the key before many GB are downloaded
         run: |
           [ ${#AWS_ACCESS_KEY_ID} = 32 ] || { echo "::error::R2_ACCESS_KEY_ID has ${#AWS_ACCESS_KEY_ID} characters instead of 32: use the Access Key ID, not the token value"; exit 1; }
           [ ${#AWS_SECRET_ACCESS_KEY} = 64 ] || { echo "::error::R2_SECRET_ACCESS_KEY has ${#AWS_SECRET_ACCESS_KEY} characters instead of 64: use the Secret Access Key"; exit 1; }

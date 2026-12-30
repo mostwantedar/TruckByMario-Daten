@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Split the map tiles of Germany (planetiler .mbtiles) into one file per federal state for the app.
+"""Split the map tiles of all regions (planetiler .mbtiles) into one file per region for the app.
 
-usage: split_map.py <germany.mbtiles> <folder with the states' .poly> <germany.poly> <out folder>
+usage: split_map.py <all.mbtiles> <folder with the regions' .poly> <out folder>
 
-A tile goes into a state's file when it touches the state's area, so neighbouring states overlap at the border.
-The overview (zoom 0 to 8) of all of Germany is in every file: it is small, and the map is never empty when zoomed out.
-Output: <state>.map, a SQLite file
+A tile goes into a region's file when it touches the region's area, so neighbouring regions overlap at the border.
+The overview (zoom 0 to 8) of all regions is in every file: the map is never empty when zoomed out.
+Output: <region>.map, a SQLite file
   tiles(id, whole, data)  id = one number over all zoom levels (see tile_id, same as MapTiles.java in the app)
-                          whole = 1 when the tile lies fully inside the source data; 0 at the edge of Germany
+                          whole = 1 when the tile lies fully inside the source data; 0 at the outer edge
                           data = gzip compressed vector tile, OpenMapTiles schema
   meta(k, v)
 """
@@ -18,6 +18,7 @@ import sqlite3
 import sys
 
 from shapely.geometry import box
+from shapely.ops import unary_union
 from shapely.prepared import prep
 
 from split_states import read_poly
@@ -39,13 +40,14 @@ def cell(z, x, y):
     return box(x / n * 360 - 180, lat(y + 1), (x + 1) / n * 360 - 180, lat(y))
 
 
-def main(src, poly_dir, country, out_dir):
+def main(src, poly_dir, out_dir):
     os.makedirs(out_dir, exist_ok=True)
-    inside = prep(read_poly(country).buffer(-0.02))
-    states = {f[:-5]: prep(read_poly(os.path.join(poly_dir, f)).buffer(0.01))
-              for f in sorted(os.listdir(poly_dir)) if f.endswith(".poly")}
-    if not states:
-        sys.exit("no state borders")
+    shapes = {f[:-5]: read_poly(os.path.join(poly_dir, f)) for f in sorted(os.listdir(poly_dir)) if f.endswith(".poly")}
+    if not shapes:
+        sys.exit("no borders")
+    # closes the hairline gaps between the regions, then stays away from the outer edge
+    inside = prep(unary_union([a.buffer(0.005) for a in shapes.values()]).buffer(-0.025))
+    states = {s: prep(a.buffer(0.01)) for s, a in shapes.items()}
     dbs = {}
     for s in states:
         path = os.path.join(out_dir, s + ".map")
@@ -57,15 +59,18 @@ def main(src, poly_dir, country, out_dir):
                          "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);")
         dbs[s] = db
     count = dict.fromkeys(states, 0)
+    overview = 0
     for z, x, row, data in sqlite3.connect(src).execute(
             "SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles"):
         y = (1 << z) - 1 - row  # .mbtiles counts the rows from the south
         c = cell(z, x, y)
         entry = (tile_id(z, x, y), int(inside.contains(c)), data)
+        overview += len(data) if z <= OVERVIEW else 0
         for s, area in states.items():
             if z <= OVERVIEW or area.intersects(c):
                 dbs[s].execute("INSERT INTO tiles VALUES(?,?,?)", entry)
                 count[s] += 1
+    print("overview in every file:", overview // 1000000, "MB")
     for s, db in dbs.items():
         db.executemany("INSERT INTO meta VALUES(?,?)", [
             ("built", datetime.date.today().isoformat()), ("schema", "OpenMapTiles"),
@@ -79,4 +84,4 @@ def main(src, poly_dir, country, out_dir):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:4])
