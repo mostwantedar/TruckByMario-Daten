@@ -20,7 +20,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
       - name: OpenStreetMap Germany (Geofabrik)
         run: |
-          curl -sSL -o de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
+          curl -sSfL --retry 8 --retry-delay 60 --retry-all-errors -o de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
           osmium tags-filter -o lkw.osm.pbf de.osm.pbf \
             nwr/maxheight w/maxweight w/maxweightrating w/maxaxleload w/maxwidth w/maxlength \
             w/hgv=no n/barrier=height_restrictor w/tunnel=yes \

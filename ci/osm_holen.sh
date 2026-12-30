@@ -8,7 +8,7 @@ dir=$(mktemp -d -p "$(dirname "$out")")
 files=()
 for e in $(python3 "$(dirname "$0")/regionen.py" countries "$@"); do
   f=$dir/$(basename "$e").osm.pbf
-  curl -sSfL --retry 5 --retry-all-errors -A "TruckByMario-Daten (GitHub Actions, monthly)" -o "$f" "https://download.geofabrik.de/$e-latest.osm.pbf"
+  curl -sSfL --retry 8 --retry-delay 60 --retry-all-errors -A "TruckByMario-Daten (GitHub Actions, monthly)" -o "$f" "https://download.geofabrik.de/$e-latest.osm.pbf"
   ls -l "$f"
   if [ -n "$filter" ]; then
     # shellcheck disable=SC2086
