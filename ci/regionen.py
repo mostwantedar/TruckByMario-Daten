@@ -10,6 +10,7 @@ Ids are used in file names and on the phone: only a-z and hyphens, and never ren
 import json
 import os
 import sys
+import time
 import urllib.request
 
 AGENT = {"User-Agent": "TruckByMario-Daten (GitHub Actions, monthly)"}
@@ -57,13 +58,24 @@ def countries(ids):
     return sorted({e for i in wanted(ids) for e in REGIONS[i][1 if ids else 0]})
 
 
+def fetch(url):
+    for wait in (30, 60, 120, 240, None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60) as r:
+                return r.read().decode()
+        except OSError as e:
+            if wait is None:
+                raise
+            print(url, e, "- again in", wait, "s", file=sys.stderr)
+            time.sleep(wait)
+
+
 def polys(folder, ids):
     os.makedirs(folder, exist_ok=True)
     for i in wanted(ids):
         rings = []
         for e in REGIONS[i][1]:
-            with urllib.request.urlopen(urllib.request.Request(f"{SERVER}{e}.poly", headers=AGENT), timeout=60) as r:
-                lines = [x for x in r.read().decode().splitlines() if x.strip()]
+            lines = [x for x in fetch(f"{SERVER}{e}.poly").splitlines() if x.strip()]
             if lines[-1].strip() != "END" or lines[-2].strip() != "END":
                 sys.exit("not a border file: " + e)
             rings += lines[1:-1]
