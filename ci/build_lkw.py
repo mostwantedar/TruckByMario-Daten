@@ -4,17 +4,36 @@
 Input: osmium geojsonseq export (with -a type,id). Output: lkw.db.gz + lkw-version.txt.
 Each row holds one element in Overpass JSON form (tags reduced to what the app reads,
 way geometry simplified), so the app's normal readers can use it unchanged.
+Table trk points (id = rowid in el) to the roads with limits that count only for trucks (maxweight:hgv, hgv=destination, ...):
+the routing engine does not know them, so the app checks every route against this small table.
 """
 import datetime, gzip, json, math, os, shutil, sqlite3, sys
 
 src, out = sys.argv[1], sys.argv[2]
 KEEP = {"maxheight", "maxweight", "maxweightrating", "maxaxleload", "maxwidth", "maxlength", "hgv", "highway",
         "barrier", "tunnel", "name", "ref", "amenity", "capacity:hgv", "fuel:HGV_diesel", "hgv:fuel", "brand", "operator"}
+LIMITS = ("maxheight", "maxweight", "maxweightrating", "maxaxleload", "maxwidth", "maxlength")
+TRUCK_KEYS = {k + s for k in LIMITS for s in (":hgv", ":conditional", ":hgv:conditional")} | {"hgv:conditional"}
+KEEP |= TRUCK_KEYS
+NO_LIMIT = {"yes", "designated", "permissive", "official"}
+# roads a truck can use; the signs of foot paths and farm tracks only make the file bigger
+ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "road",
+         "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link", "busway"}
 SIGN_KEYS = ("maxheight", "maxweight", "maxweightrating", "maxaxleload", "maxwidth", "maxlength")
 TUNNEL_HW = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential"}
 
 
+def truck_only(t, gtype):
+    """A road with a limit the routing engine does not read."""
+    if gtype != "LineString" or t.get("highway") not in ROADS:
+        return False
+    return bool(t.get("maxweightrating") or any(k in t for k in TRUCK_KEYS)
+                or t.get("hgv") and t["hgv"] != "no" and not set(t["hgv"].replace(" ", "").split(";")) & NO_LIMIT)
+
+
 def wanted(t, gtype):
+    if truck_only(t, gtype):
+        return True
     if t.get("maxheight"):
         return True
     if gtype != "Point" and any(t.get(k) for k in SIGN_KEYS[1:]):
@@ -86,8 +105,9 @@ db = sqlite3.connect(db_path)
 db.execute("PRAGMA journal_mode=OFF")
 db.execute("PRAGMA synchronous=OFF")
 db.execute("CREATE TABLE el(lat REAL, lon REAL, j TEXT)")
+db.execute("CREATE TABLE trk(lat REAL, lon REAL, id INTEGER)")
 db.execute("CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)")
-rows, n = [], 0
+rows, trk, n = [], [], 0
 with open(src, encoding="utf-8") as f:
     for line in f:
         line = line.strip().lstrip("\x1e")
@@ -127,6 +147,8 @@ with open(src, encoding="utf-8") as f:
             el["type"] = "relation"
         rows.append((lat, lon, json.dumps(el, separators=(",", ":"), ensure_ascii=False)))
         n += 1
+        if truck_only(tags, gtype):
+            trk.append((lat, lon, n))   # rows get the rowids 1, 2, 3 ...
         if len(rows) >= 50000:
             db.executemany("INSERT INTO el VALUES(?,?,?)", rows)
             rows = []
@@ -137,9 +159,15 @@ db.executemany("INSERT INTO meta VALUES(?,?)", [("version", version), ("count", 
                                                 ("source", "OpenStreetMap contributors (ODbL), Geofabrik Germany")])
 db.commit()
 db.execute("VACUUM")
+# after VACUUM, which may give new rowids
+db.executemany("INSERT INTO trk VALUES(?,?,?)", trk)
+db.execute("CREATE INDEX trk_pos ON trk(lat, lon)")
+db.commit()
+bad = sum(not truck_only(json.loads(j)["tags"], "LineString") for (j,) in db.execute("SELECT j FROM trk JOIN el ON el.rowid = trk.id"))
+assert bad == 0 and db.execute("SELECT count(*) FROM trk JOIN el ON el.rowid = trk.id AND el.lat = trk.lat").fetchone()[0] == len(trk)
 db.close()
 with open(db_path, "rb") as fi, gzip.open(out, "wb", 9) as fo:
     shutil.copyfileobj(fi, fo)
 with open(os.path.join(os.path.dirname(os.path.abspath(out)), "lkw-version.txt"), "w") as v:
     v.write(version)
-print("elements", n, "db", os.path.getsize(db_path), "gz", os.path.getsize(out))
+print("elements", n, "truck-only", len(trk), "db", os.path.getsize(db_path), "gz", os.path.getsize(out))

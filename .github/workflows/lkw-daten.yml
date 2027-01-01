@@ -23,7 +23,8 @@ jobs:
           curl -sSL -o de.osm.pbf https://download.geofabrik.de/europe/germany-latest.osm.pbf
           osmium tags-filter -o lkw.osm.pbf de.osm.pbf \
             nwr/maxheight w/maxweight w/maxweightrating w/maxaxleload w/maxwidth w/maxlength \
-            w/hgv=no n/barrier=height_restrictor w/tunnel=yes \
+            w/maxheight:* w/maxweight:* w/maxweightrating:* w/maxaxleload:* w/maxwidth:* w/maxlength:* \
+            w/hgv w/hgv:conditional n/barrier=height_restrictor w/tunnel=yes \
             nwr/amenity=fuel,parking nwr/highway=rest_area,services
           rm de.osm.pbf
           osmium export -f geojsonseq -o lkw.geojsonseq lkw.osm.pbf -a type,id \
